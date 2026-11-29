@@ -51,6 +51,9 @@
 | `exp2_annotation_sensitivity/` | **实验 2：标注敏感性** | 扰动 HBAT 参数（厚度、跨度、顶点、slope、重复标注误差）重画监督掩码，看 band + fit 的提升还在不在（R1-4、R2-4、R1-2） | [README](exp2_annotation_sensitivity/README.md) | **数据集 2 完成**；两位标注员之间的一致性等第二位标注员 |
 | `exp3_comparison/` | **实验 3：对比** | 和成熟检测器比：`detectors/` 是 YOLOv8s / Faster R-CNN 等的对比表和 band 插件代码（`band_yolo.py`）；`yolo_band/` 是 band 辅助监督插进 YOLOv8s 的实验（预训练、从零，box-mask 对照，不重训的诊断） | [detectors/README](exp3_comparison/detectors/README.md)、[yolo_band/README](exp3_comparison/yolo_band/README.md) | **数据集 2：和成熟模型的对比完成**（YOLOv8s 预训练 / 从零、Faster R-CNN 预训练） |
 | `exp4_attention/` | **实验 4：注意力机制对比** | 投稿版 Table III 的四个通用注意力模块（SE、CBAM、Non-local、CA）在实验 1 的网络和协议下重做，加 attention 分支不监督的对照；和 band fusion、band + fit 配对比较 | [README](exp4_attention/README.md) | **数据集 2 完成** |
+| `exp0/` | **实验 0：重新构思 band attention** | 以曲线为单位的检测器（顶点 + slope + 半宽）、沿曲线聚合层；漏检诊断、可分性探针、固定预算 recall | [README](exp0/README.md) | 第 1 轮 + 诊断完成（2026-11-26） |
+| `exp5_signal_edit/` | **实验 5：信号编辑 benchmark** | 用 band 把回波和背景分开，按 α 衰减 / 抹掉，造标签精确的弱目标；在编辑后的测试图上比较各方法找回已标注目标的能力，以及目标被抹掉后靠上下文"脑补"的程度 | [README](exp5_signal_edit/README.md) | 进行中（2026-11-26） |
+| `exp6_band_read/` | **实验 6：band 标注监督"该看哪里"** | 每个中心格预测取样点读特征，框仍由回归头给出；对照 = 不监督 / 框内网格 / 框反推伪弧 / band，另有真实形状上限 | [README](exp6_band_read/README.md) | 上限 F1 +0.22；预测取样点各组持平，诊断完成（2026-11-29） |
 | `shared/` | 共用 | 数据导出（`prepare_data.py` → `datasets/`，不入库）、统一评估（`evaluate.py`）、`common.py` | [README](shared/README.md) | |
 
 依赖关系：四个实验都读 `shared/datasets/`、调 `shared/evaluate.py`。实验 2 的训练和后处理借用实验 1 的管线（`run_seeds.py`、`infer_bandbox.py`、`aggregate_cv.py`），750 个 run 也放在 `exp1_basic/runs_cv/ds2/` 下以便和实验 1 的 baseline、box-mask 配对；实验 3 的 `yolo_band/` 用 `detectors/` 的训练脚本，聚合和分层分析借用实验 1 的 `aggregate_cv.py`、`diag_strata.py`、`fit_hyperbola.py`。实验 4 同实验 2：训练和后处理用实验 1 的 `train_basic.py --attn-block`、`run_seeds.py`、`infer_bandbox.py`，250 个 run 放在 `exp1_basic/runs_cv/ds2/hbatbox_flipfix_{se,cbam,nonlocal,coord,unsup}*`，模块代码在 `shared/attn_blocks.py`。

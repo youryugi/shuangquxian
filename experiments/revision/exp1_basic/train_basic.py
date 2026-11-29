@@ -176,12 +176,22 @@ class PreparedDataset(Dataset):
     def __getitem__(self, idx):
         return self.encode(idx, flip=False)
 
+    cf = None   # 实验 5：counterfactual 编辑器（exp5_signal_edit/cf_edit.py），只挂在训练集上；None = 原样
+
+    def load_sample(self, stem):
+        """原图（PIL 'L'）和要编码成目标的框。挂了 counterfactual 编辑器时由它改图、决定哪些框保留（被抹掉的目标变成负样本）。"""
+        img = Image.open(self.files[stem]).convert("L")
+        boxes = self.gt[stem]["boxes"]
+        if self.cf is not None:
+            img, boxes = self.cf.apply(stem, img, boxes)
+        return img, boxes
+
     def encode(self, idx, flip=False):
         """flip = True：几何水平翻转（图、框 x → W − x、band mask 一起翻），之后再编码目标。
         2026-11-21 修 bug：原来的 augment_sample 在编码之后把热图 / offset 当数组翻转，目标落在 27 − fx 格，
         真实位置是 28 − fx 格，每个翻转样本的目标都向左偏 8 px（第 4–16 轮所有 --augment run 都受影响）。"""
         stem = self.stems[idx]
-        img = Image.open(self.files[stem]).convert("L")
+        img, boxes = self.load_sample(stem)
         ow, oh = img.size
         img = img.resize((self.input_w, self.input_h), Image.BILINEAR)
         img_np = np.array(img, dtype=np.float32) / 255.0
@@ -193,7 +203,7 @@ class PreparedDataset(Dataset):
         wh = np.zeros((2, self.gh, self.gw), np.float32)
         off = np.zeros((2, self.gh, self.gw), np.float32)
         peak = np.zeros((self.gh, self.gw), np.float32)
-        for x1, y1, x2, y2 in self.gt[stem]["boxes"]:
+        for x1, y1, x2, y2 in boxes:
             if flip:
                 x1, x2 = ow - x2, ow - x1
             bw, bh = (x2 - x1) * sx, (y2 - y1) * sy
@@ -631,6 +641,12 @@ def main():
                     help="热图高斯 sigma：不给 = 原样（6 × 8 / det_stride 个格子）；数字 = 固定格子数；box = CenterNet 按框大小")
     ap.add_argument("--copy-sampling", default="all", choices=["all", "one"],
                     help="训练集同一 item 的多份副本：all = 全部当独立样本（原样）；one = 每轮每个 item 随机取一份（ds1）")
+    # 实验 5：counterfactual 训练（exp5_signal_edit/cf_edit.py）；默认 none = 原样
+    ap.add_argument("--cf-edit", default="none", choices=["none", "band", "box"],
+                    help="训练图的信号编辑：band = 只改 band 内的回波；box = 改整个框（对照）")
+    ap.add_argument("--cf-p", type=float, default=0.5, help="每个训练样本被编辑的概率")
+    ap.add_argument("--cf-remove", type=float, default=0.3, help="被编辑的样本里，每个目标被抹掉（α = 0，框去掉、变负样本）的概率")
+    ap.add_argument("--cf-alpha-min", type=float, default=0.3, help="没被抹掉的目标，α ~ U(alpha_min, 1)")
     args = ap.parse_args()
     global FLIP_LEGACY
     FLIP_LEGACY = args.flip_legacy   # 在建 DataLoader 之前设好（Linux fork 的 worker 会继承）
@@ -653,6 +669,14 @@ def main():
                          weight_dir=args.attn_weight_dir)
     va = PreparedDataset(data_dir, "val", args.mask_dir)
     te = PreparedDataset(data_dir, "test", args.mask_dir)
+    if args.cf_edit != "none":
+        # 被抹掉的目标在 band 掩码里还在：只和不监督 attention 的 --mode none 组合
+        assert args.mode == "none" and args.attn_block == "none", "--cf-edit 只和 --mode none 组合"
+        sys.path.insert(0, str(HERE.parent / "exp5_signal_edit"))   # Windows spawn 的 worker 继承 sys.path
+        import cf_edit
+        tr.cf = cf_edit.Editor(tr, mode=args.cf_edit, p_edit=args.cf_p, p_remove=args.cf_remove,
+                               alpha_min=args.cf_alpha_min, seed=args.seed)
+        print(f"counterfactual edit: {tr.cf.describe()}", flush=True)
     print(f"train {len(tr)}  val {len(va)}  test {len(te)}  mode={args.mode} attn_block={args.attn_block} lam={args.lam_att} fuse={args.fuse} "
           f"epochs={args.epochs} seed={args.seed} augment={args.augment} data={data_dir.name} "
           f"input={INPUT_SIZE[0]} hm_sigma={'box' if HM_SIGMA_MODE == 'box' else HM_SIGMA} copy_sampling={args.copy_sampling}", flush=True)

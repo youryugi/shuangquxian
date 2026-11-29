@@ -131,6 +131,18 @@
 
 **顺带核对 Round 22 留下的问题**：70 对框重叠的目标里，整条没画出来的平均每个 seed 9.2 条：medium 6.1、clear 1.7、weak 1.4。按比例算，medium / weak 各 17%，clear 3%。漏画主要是因为那一条本身不清楚，而不是分不开两条相邻的 band。实例感知的 band 监督（Round 20 想法 4）针对的不是主要原因。
 
+## 诊断：fusion 处检测头能看到多少 band（2026-11-29）
+
+[diag_center_band.py](diag_center_band.py)，用真实 band、216 个测试目标。现有 fusion 是 1×1 卷积拼接，后面只有 3×3 + 1×1 的检测头（28×28，3×3 窗口 = 24×24 px），而检测在框中心格决定，中心多在 U 形内部。
+
+| 量 | 结果 |
+|---|---|
+| 框中心格的 band 值 = 0 | 78.7%（< 0.25：91.2%） |
+| 3×3 窗口内完全没有 band | 28.2% |
+| 3×3 窗口看到的该目标 band 占比（中位数，四分位） | 0.06（0.00 / 0.21） |
+
+含义：实验 1 Round 7 的"真实 band 走 fusion 只 +0.03"是**这条通路**的上限，不能说明 band attention 的上限。改通路是否有用还没有实验。
+
 ## 下一步
 
 1. **通用模块 + band + fit 叠加**（建议做）：CBAM 或 Non-local 和 band 监督 attention 同时用，再走 fit。如果能叠加，论文的说法变成"band 监督和通用注意力互补"，比单纯对比更强，也正好补 band + fit 在 weak / grouped 上的短板。需要让 `train_basic.py` 允许 `--attn-block` 和 `--mode abs` 同时用（现在 assert 禁止），2 个 arm × 50 run 约 15 分钟 + 后处理。

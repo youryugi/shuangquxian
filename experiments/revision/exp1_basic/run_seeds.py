@@ -66,6 +66,10 @@ EXPS = {
     "hbatbox_flipfix_none":         ("_hbatbox", ["--mode", "none", "--augment"]),
     "hbatbox_flipfix_abs":          ("_hbatbox", ["--mode", "abs", "--augment"]),
     "hbatbox_flipfix_boxmask":      ("_hbatbox", ["--mode", "abs", "--augment", "--mask-dir", "masks_box"]),
+    # 实验 5：counterfactual 训练（exp5_signal_edit/cf_edit.py），都在框检测器 baseline（--mode none）上，和 hbatbox_flipfix_none 配对
+    "cf_band":                      ("_hbatbox", ["--mode", "none", "--augment", "--cf-edit", "band"]),
+    "cf_band_noremove":             ("_hbatbox", ["--mode", "none", "--augment", "--cf-edit", "band", "--cf-remove", "0"]),
+    "cf_box":                       ("_hbatbox", ["--mode", "none", "--augment", "--cf-edit", "box"]),
     "hbatbox_flipfix_oracle":       ("_hbatbox", ["--mode", "oracle", "--augment"]),
     "hbatbox_flipfix_abs_unet":     ("_hbatbox", ["--mode", "abs", "--augment", "--attn-head", "unet"]),
     "hbatbox_flipfix_boxmask_unet": ("_hbatbox", ["--mode", "abs", "--augment", "--attn-head", "unet", "--mask-dir", "masks_box"]),
@@ -97,6 +101,9 @@ EXPS = {
     # 让 weak / medium 目标的 band 画出来；box-mask 对照用同一目标的同样权重。与 hbatbox_flipfix_{abs,boxmask} 配对，必须 --workers 1。
     "hbatbox_flipfix_abs_vis":     ("_hbatbox", ["--mode", "abs", "--augment", "--attn-weight-dir", "wmaps_band_vis124"]),
     "hbatbox_flipfix_boxmask_vis": ("_hbatbox", ["--mode", "abs", "--augment", "--mask-dir", "masks_box", "--attn-weight-dir", "wmaps_box_vis124"]),
+    # 实验 6（../exp6_band_read/）：按 band 读特征，标注监督"取样点在哪"；与 hbatbox_flipfix_none 配对，必须 --workers 1
+    **{f"read_{sup}": ("_hbatbox", ["--sup", sup], "../exp6_band_read/train_read.py")
+       for sup in ("free", "box", "boxarc", "band", "oracle")},
 }
 EXPS.update(D1_EXPS)   # 数据集 1：dataset1/d1_exps.py
 DEFAULT_EXPS = ["hbatbox_aug_none", "hbatbox_aug_abs", "aug_none", "aug_abs"]
