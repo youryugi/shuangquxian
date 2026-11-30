@@ -3,6 +3,8 @@
 用法（需 cv2，conda env gpr）：
     python tools/splits/make_splits.py <仓库根目录> --report          # 只打印不同阈值下的分组情况
     python tools/splits/make_splits.py <仓库根目录>                     # 用默认阈值 0.75 生成 data/splits/*.json
+    python tools/splits/make_splits.py <仓库根目录> --overlap data/splits/overlap_confirmed.json --suffix _v2
+        # v2（2026-11-30）：另把看图确认的部分重叠对（tools/splits/check_overlap.py）强制合组，写 *_v2.json / README_v2.md，不动 v1 文件
 
 原则（2026-11-11 决定，见 paper/revision/revision_map.md 第 0 步）：
 - 使用全部数据，不做筛选。数据集 1 = Roboflow gpr-hhalx v1 导出包中的全部 170 个原图名；
@@ -144,8 +146,8 @@ def small_images(R, items, size):
 
 
 # ------------------------------------------------------------------ 分组与划分
-def build_groups(items, S, th, name_series=None):
-    edges = [(a, b) for (a, b), v in S.items() if v > th]
+def build_groups(items, S, th, name_series=None, extra_edges=()):
+    edges = [(a, b) for (a, b), v in S.items() if v > th] + [tuple(e) for e in extra_edges]
     if name_series:
         series = collections.defaultdict(list)
         for k in items:
@@ -372,7 +374,13 @@ def main():
     # 能并上同一剖面相邻裁剪（0.75–0.80 的那些对），规则统一且偏保守。
     ap.add_argument('--th1', type=float, default=0.75, help='数据集 1 的相似度阈值')
     ap.add_argument('--th2', type=float, default=0.75, help='数据集 2 的相似度阈值')
+    ap.add_argument('--overlap', default=None, help='强制合组的原图对（JSON：{"ds1": [[a, b], ...], "ds2": [...]}），v2 用')
+    ap.add_argument('--suffix', default='', help='输出文件名后缀（如 _v2）；非空时不覆盖 v1 的 README / 分组表 / 缩略图')
     args = ap.parse_args()
+    overlap = {'ds1': [], 'ds2': []}
+    if args.overlap:
+        with open(os.path.join(args.repo, args.overlap), encoding='utf-8') as fh:
+            overlap.update({k: v for k, v in json.load(fh).items() if k in ('ds1', 'ds2')})
     R = args.repo
 
     it1, it2 = d1_items(R), d2_items(R)
@@ -398,6 +406,8 @@ def main():
           f'- 划分随机种子 {SPLIT_SEED}；{N_FOLDS} 个分组折，fold 0 的测试集为固定测试集；'
           f'验证集约占 {int(VAL_FRAC * 100)}%；嵌套训练子集 {", ".join(f"{int(p * 100)}%" for p in SUBSET_FRACS)}。',
           f'- 相似度阈值：数据集 1 {args.th1}，数据集 2 {args.th2}。数据集 1 另把 `lineNNNN_0-K` 同名剖面系列强制合组。',
+          *([f'- v2：另把看图确认的部分重叠对强制合组（`{args.overlap}`：数据集 1 {len(overlap["ds1"])} 对，数据集 2 {len(overlap["ds2"])} 对；'
+             '核查方法见 `tools/splits/check_overlap.py`、`overlap_audit.md`）。'] if args.overlap else []),
           '- 数据集 1 的 `category`（pipe / rebar）来自 2026-11-11 目检，待逐张确认；只用于分层和按类别报告，不用于排除。',
           '- 数据集 1 不使用 Roboflow 官方 train / valid / test 划分（`items.*.roboflow_split` 只作记录），'
           '理由见下文“为什么不用 Roboflow 官方划分”。',
@@ -405,16 +415,18 @@ def main():
           'HBAT 也只标 `eval_file` 那一份（进度与待标清单：`tools/annotation/d1_todo.py`）。',
           '- 查看分组：`dataset1_groups.md`、`dataset2_groups.md`（每组一行）；`groups_gallery.html`（缩略图，在本机浏览器打开）。', '']
     gallery = []
-    for fname, name, items, S, th, ns, tkey in (
-            ('dataset1_roboflow.json', '数据集 1（Roboflow gpr-hhalx v1）', it1, S1, args.th1, d1_name_series, 'n_targets_roboflow'),
-            ('dataset2_mendeley.json', '数据集 2（Mendeley Utilities 原图）', it2, S2, args.th2, None, 'n_targets_legacy')):
-        groups = build_groups(items, S, th, ns)
+    for fname, name, items, S, th, ns, tkey, extra in (
+            ('dataset1_roboflow.json', '数据集 1（Roboflow gpr-hhalx v1）', it1, S1, args.th1, d1_name_series, 'n_targets_roboflow', overlap['ds1']),
+            ('dataset2_mendeley.json', '数据集 2（Mendeley Utilities 原图）', it2, S2, args.th2, None, 'n_targets_legacy', overlap['ds2'])):
+        fname = fname.replace('.json', f'{args.suffix}.json')
+        groups = build_groups(items, S, th, ns, extra)
         split = build_dataset_split(name, items, groups, SPLIT_SEED)
         worst = check_no_leak(split, S, th)
         doc = {
             'dataset': name,
             'generator': 'tools/splits/make_splits.py',   # 不写生成日期，保证同样输入每次生成的文件逐字节相同
             'params': {'similarity_threshold': th, 'split_seed': SPLIT_SEED, 'n_folds': N_FOLDS,
+                       **({'forced_overlap_pairs': len(extra), 'overlap_file': args.overlap} if args.overlap else {}),
                        'val_frac': VAL_FRAC, 'subset_fracs': list(SUBSET_FRACS), 'fixed_test_fold': 0},
             'max_cross_split_similarity': round(worst, 4),
             'items': items,
@@ -427,10 +439,10 @@ def main():
         if ns is d1_name_series:
             md.append(official_split_audit(items, S, th, ns))
         print(s)
-        write_group_table(os.path.join(out_dir, fname.split('_')[0] + '_groups.md'), name, items, split, tkey)
+        write_group_table(os.path.join(out_dir, fname.split('_')[0] + f'_groups{args.suffix}.md'), name, items, split, tkey)
         gallery.append((fname.split('_')[0], name, items, split, tkey))
-    write_gallery(os.path.join(out_dir, 'groups_gallery.html'), gallery)
-    with open(os.path.join(out_dir, 'README.md'), 'w', encoding='utf-8') as fh:
+    write_gallery(os.path.join(out_dir, f'groups_gallery{args.suffix}.html'), gallery)
+    with open(os.path.join(out_dir, f'README{args.suffix}.md' if args.suffix else 'README.md'), 'w', encoding='utf-8') as fh:
         fh.write('\n'.join(md))
     print('已写入', out_dir)
 

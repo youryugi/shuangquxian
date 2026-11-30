@@ -54,9 +54,15 @@
 | `exp0/` | **实验 0：重新构思 band attention** | 以曲线为单位的检测器（顶点 + slope + 半宽）、沿曲线聚合层；漏检诊断、可分性探针、固定预算 recall | [README](exp0/README.md) | 第 1 轮 + 诊断完成（2026-11-26） |
 | `exp5_signal_edit/` | **实验 5：信号编辑 benchmark** | 用 band 把回波和背景分开，按 α 衰减 / 抹掉，造标签精确的弱目标；在编辑后的测试图上比较各方法找回已标注目标的能力，以及目标被抹掉后靠上下文"脑补"的程度 | [README](exp5_signal_edit/README.md) | 进行中（2026-11-26） |
 | `exp6_band_read/` | **实验 6：band 标注监督"该看哪里"** | 每个中心格预测取样点读特征，框仍由回归头给出；对照 = 不监督 / 框内网格 / 框反推伪弧 / band，另有真实形状上限 | [README](exp6_band_read/README.md) | 上限 F1 +0.22；预测取样点各组持平，诊断完成（2026-11-29） |
+| `exp8_fusion_path/` | **实验 8：band 进入检测器的结构** | 融合挪到 bottleneck 前 / 融合后长条卷积 / attention 头加 Non-local，两套正样本，box-mask、不监督、真实 band 对照 | [README](exp8_fusion_path/README.md) | 完成（2026-11-29）：三个改动都没有稳固的 band 增益，瓶颈在 band 预测质量 |
+| `exp9_band_guided_nl/` | **实验 9：band 引导的 Non-local 融合** | band 融合之后加 Non-local，band 图当注意力权重 / 直接监督注意力；两套正样本，普通 Non-local、box-mask、不监督对照，再接拟合定框；数据集 1 复现 | [README](exp9_band_guided_nl/README.md) | 完成（2026-11-30）：数据集 2 网络输出 0.472 → 0.542（10/0），加 fit 0.622（现主方法 0.585）；数据集 1 的 pipe 加 fit 0.439，与现主方法持平，网络输出不复现 |
+| `exp10_background_probe/` | **实验 10：靠双曲线本身还是靠背景** | 只做推理：抹掉双曲线 / 换掉背景后重新检测，以及判断依据（梯度）落在 band 上的占比；实验 1、9 的模型 | [README](exp10_background_probe/README.md) | 完成（2026-11-30）：baseline 已有 56% 的依据在 band 上；原 band 融合小幅改善可分性；Non-local 各版本更多用 band 以外的信息 |
+| `exp11_ds1_old_annotation/` | **实验 11：数据集 1 用旧标注重跑** | 原论文时期的 HBAT 标注（106 个原图、全部 pipe、162 个目标），同协议跑无 attention / band / box-mask / Non-local 各 arm + 定框 | [README](exp11_ds1_old_annotation/README.md) | 完成（2026-11-30）：现主方法 0.492 → 0.578（10/0）；band 配 Non-local + fit 0.598 |
 | `shared/` | 共用 | 数据导出（`prepare_data.py` → `datasets/`，不入库）、统一评估（`evaluate.py`）、`common.py` | [README](shared/README.md) | |
 
 依赖关系：四个实验都读 `shared/datasets/`、调 `shared/evaluate.py`。实验 2 的训练和后处理借用实验 1 的管线（`run_seeds.py`、`infer_bandbox.py`、`aggregate_cv.py`），750 个 run 也放在 `exp1_basic/runs_cv/ds2/` 下以便和实验 1 的 baseline、box-mask 配对；实验 3 的 `yolo_band/` 用 `detectors/` 的训练脚本，聚合和分层分析借用实验 1 的 `aggregate_cv.py`、`diag_strata.py`、`fit_hyperbola.py`。实验 4 同实验 2：训练和后处理用实验 1 的 `train_basic.py --attn-block`、`run_seeds.py`、`infer_bandbox.py`，250 个 run 放在 `exp1_basic/runs_cv/ds2/hbatbox_flipfix_{se,cbam,nonlocal,coord,unsup}*`，模块代码在 `shared/attn_blocks.py`。
+
+**划分泄露（2026-11-30 发现）**：两个数据集都有少量测试图与训练图部分重叠（同一测线的不同截取窗口；数据集 1 17 个、数据集 2 11 个测试原图），原分组没有抓到。去掉这些测试图后各方法 F1 下降 0.004–0.036，配对结论不变，见 [shared/leak_check.md](shared/leak_check.md) 和 [data/splits/README.md](../../data/splits/README.md) 末节。划分文件尚未修改。
 
 所有 revision 实验的评估口径一致：预测框先裁到图内再匹配（2026-11-21 起）、IoU 0.5 greedy matching、validation set 选 threshold、test F1 为主指标、另报 AP50；正式结果一律 5-fold 合并 + 10 seeds 配对 + bootstrap CI + Wilcoxon。
 

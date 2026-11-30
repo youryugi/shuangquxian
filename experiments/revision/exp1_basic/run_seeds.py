@@ -23,6 +23,8 @@ from d1_exps import D1_EXPS  # noqa: E402
 
 def dataset_of(exp):
     """d1_* = 数据集 1，其余 = 数据集 2。"""
+    if exp.startswith("d1old_"):      # 实验 11：数据集 1 + 旧标注（shared/datasets/ds1old_*）
+        return "ds1old"
     return "ds1" if exp.startswith("d1_") else "ds2"
 
 # 实验名 -> (数据目录后缀, 额外参数)
@@ -104,6 +106,48 @@ EXPS = {
     # 实验 6（../exp6_band_read/）：按 band 读特征，标注监督"取样点在哪"；与 hbatbox_flipfix_none 配对，必须 --workers 1
     **{f"read_{sup}": ("_hbatbox", ["--sup", sup], "../exp6_band_read/train_read.py")
        for sup in ("free", "box", "boxarc", "band", "oracle")},
+    # 实验 7（../exp7_band_positive/）：把正样本格从框中心挪到曲线上；与 hbatbox_flipfix_none 配对，必须 --workers 1
+    **{f"pos_{p}": ("_hbatbox", ["--pos", p], "../exp7_band_positive/train_pos.py")
+       for p in ("center", "apex", "boxtop", "band", "boxarc", "box")},
+    # 框反推顶点做正样本 + band 融合 / box-mask 融合，之后走拟合定框（exp7_band_positive/eval_fit.py）
+    "pos_boxtop_abs":     ("_hbatbox", ["--pos", "boxtop", "--mode", "abs"], "../exp7_band_positive/train_pos.py"),
+    "pos_boxtop_boxmask": ("_hbatbox", ["--pos", "boxtop", "--mode", "abs", "--mask-dir", "masks_box"], "../exp7_band_positive/train_pos.py"),
+    # 实验 8（../exp8_fusion_path/）：改 band 进入检测器的结构；c_ = 框中心正样本，t_ = 框反推顶点。必须 --workers 1
+    **{f"{pre}_{v}_{arm}": ("_hbatbox", ["--variant", v, "--arm", arm, "--pos", pos], "../exp8_fusion_path/train_path.py")
+       for pre, pos in (("c", "center"), ("t", "boxtop"))
+       for v, arms in (("orig", ("oracle",)), ("early", ("band", "boxmask", "oracle")),
+                       ("strip", ("none", "band", "boxmask", "oracle")), ("nlattn", ("band", "boxmask")))
+       for arm in arms if not (pos == "center" and v == "orig")},
+    **{f"c_{v}_unsup": ("_hbatbox", ["--variant", v, "--arm", "unsup", "--pos", "center"], "../exp8_fusion_path/train_path.py")
+       for v in ("early", "nlattn")},
+    # 实验 9（../exp9_band_guided_nl/）：band 引导的 Non-local 融合；c_ = 框中心正样本，t_ = 框反推顶点。必须 --workers 1
+    **{f"{pre}_{m}_{arm}": ("_hbatbox", ["--method", m, "--arm", arm, "--pos", pos], "../exp9_band_guided_nl/train_nl.py")
+       for pre, pos in (("c", "center"), ("t", "boxtop"))
+       for m, arms in (("nl", ("none", "band")), ("bias", ("band", "boxmask", "unsup")), ("aff", ("band", "boxmask")))
+       for arm in arms},
+    # 实验 9 在数据集 1 上的复现（主 config s224，框中心正样本）
+    **{f"d1_s224_{m}_{arm}": ("_hbatbox", ["--method", m, "--arm", arm, "--pos", "center", "--copy-sampling", "one", "--input-size", "224"],
+                              "../exp9_band_guided_nl/train_nl.py")
+       for m, arm in (("nl", "none"), ("nl", "band"), ("bias", "band"), ("bias", "boxmask"))},
+    # 实验 10 第 2 步：band 概率下限从 0.02 降到 0.001，Non-local 几乎只能从 band 上取信息
+    **{f"c_strict_{arm}": ("_hbatbox", ["--method", "bias", "--arm", arm, "--pos", "center", "--eps", "0.001"], "../exp9_band_guided_nl/train_nl.py")
+       for arm in ("band", "boxmask", "unsup")},
+    # 实验 11（../exp11_ds1_old_annotation/）：数据集 1 用旧标注（selected_318_hbat），框中心正样本，s224
+    **{f"d1old_{name}": ("_hbatbox", ["--method", m, "--arm", arm, "--pos", "center", "--copy-sampling", "one", "--input-size", "224"],
+                         "../exp9_band_guided_nl/train_nl.py")
+       for name, m, arm in (("none", "off", "none"), ("band", "off", "band"), ("boxmask", "off", "boxmask"), ("nl_none", "nl", "none"),
+                            ("nl_band", "nl", "band"), ("bias_band", "bias", "band"), ("bias_boxmask", "bias", "boxmask"))},
+    # 实验 12（../exp12_split_v2/）：v2 划分上重跑。全部用 train_nl.py（--method off 与实验 1 / 实验 7 的训练逐位相同，且会缓存 attention 给定框用）。
+    # 前缀：c_ = 数据集 2 框中心正样本，t_ = 数据集 2 框反推顶点，d1_s224_ = 数据集 1 新标注，d1old_ = 数据集 1 旧标注
+    **{f"{pre}{name}": ("_hbatbox", ["--method", m, "--arm", arm, "--pos", pos, *extra], "../exp9_band_guided_nl/train_nl.py")
+       for pre, pos, extra in (("c_", "center", []), ("t_", "boxtop", []),
+                               ("d1_s224_", "center", ["--copy-sampling", "one", "--input-size", "224"]),
+                               ("d1old_", "center", ["--copy-sampling", "one", "--input-size", "224"]))
+       for name, m, arm in (("off_none", "off", "none"), ("off_band", "off", "band"), ("off_boxmask", "off", "boxmask"))},
+    # 实验 13（../exp13_band_evidence/）：① ev 监督判断依据 / ② lw band 加权的局部注意力；在 v2 划分上，前缀同实验 12
+    **{f"{pre}{m}_{arm}": ("_hbatbox", ["--method", m, "--arm", arm, "--pos", pos, *extra], "../exp13_band_evidence/train_ev.py")
+       for pre, pos, extra in (("c_", "center", []), ("t_", "boxtop", []), ("d1_s224_", "center", ["--copy-sampling", "one", "--input-size", "224"]))
+       for m in ("ev", "lw") for arm in ("plain", "band", "boxmask")},
 }
 EXPS.update(D1_EXPS)   # 数据集 1：dataset1/d1_exps.py
 DEFAULT_EXPS = ["hbatbox_aug_none", "hbatbox_aug_abs", "aug_none", "aug_abs"]
