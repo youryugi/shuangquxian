@@ -520,10 +520,11 @@ def predict(model, img_tensor, meta, hm_thresh, max_det, band=None):
         sc = hm_nms[ys, xs]; order = np.argsort(-sc, kind="stable")[:max_det]
         ys, xs, sc = ys[order], xs[order], sc[order]
         whp, ofp = wh_p[0].float().cpu().numpy(), off_p[0].float().cpu().numpy()
+        oc = getattr(model, "off_clip", 0.5)      # 默认 ±0.5 格；abu（实验 17）的框中心可以随注意力范围偏移，自己设更大的值
         for yi, xi, s in zip(ys, xs, sc):
             bw = float(whp[0, yi, xi]) * input_w; bh = float(whp[1, yi, xi]) * input_h
-            cx = (xi + float(np.clip(ofp[0, yi, xi], -0.5, 0.5))) / gw * input_w
-            cy = (yi + float(np.clip(ofp[1, yi, xi], -0.5, 0.5))) / gh * input_h
+            cx = (xi + float(np.clip(ofp[0, yi, xi], -oc, oc))) / gw * input_w
+            cy = (yi + float(np.clip(ofp[1, yi, xi], -oc, oc))) / gh * input_h
             dets.append([(cx - bw / 2) / sx, (cy - bh / 2) / sy, (cx + bw / 2) / sx, (cy + bh / 2) / sy, float(s)])
     A = torch.sigmoid(a_logit[0, 0]).float().cpu().numpy() if a_logit is not None else None
     return dets, A

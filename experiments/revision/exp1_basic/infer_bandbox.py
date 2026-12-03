@@ -19,6 +19,8 @@
     *_bandbox_nms                  公平性对照：Voronoi 定框也加上和拟合定框相同的 NMS 选项
     第 16 轮：hbatbox_aug_{abs,boxmask}_unet_{bandbox,fitbox}（以及 abs_unet_gtfitbox）= 换成 U 形解码的 attention 头之后的同一套定框。
     拟合较慢（约 10 ms / 检测），先 `python infer_bandbox.py prefit` 并行算好缓存（runs_cv/bandbox_cache/fit/，不入库），再 build。
+    GPU 版（2026-12-02）：前面加 `FIT_DEVICE=cuda`（fit_gpu.py，约 0.5 ms / 检测，结果与 CPU 版逐位相同，check_fit_gpu.py 核对过
+    数据集 2 / 1 新 / 1 旧共 5 万个检测），对所有调用 ib.prefit / ib.build 的脚本（eval_v2.py、fit15.py 等）都生效。
 
 修正规则（refine_with_band.refine_image）：注意力图放大到输入分辨率、按 t 二值化得到 band；分数 ≥ s_seed 的检测为种子，
 band 像素按最近种子划分（切开相邻双曲线）；每个种子只取与原框相连的连通块，取外接框；mode = union（原框 ∪ 带框，只扩不缩）/ replace / blend。
@@ -31,6 +33,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -174,6 +177,10 @@ def _load_cache(exp, fold, seed, phase):
 
 FIT_CACHE = CACHE / "fit"
 _FITS = {}
+# 环境变量 FIT_DEVICE=cuda：拟合改用 fit_gpu（结果与 CPU 版逐位相同，见 check_fit_gpu.py），prefit 的进程数取
+# min(--jobs, FIT_GPU_WORKERS，默认 4)。不设 = 原来的 CPU 版。所有调用 ib.prefit / ib.build 的脚本都生效。
+FIT_DEVICE = os.environ.get("FIT_DEVICE") or None
+FIT_GPU_WORKERS = int(os.environ.get("FIT_GPU_WORKERS", "4"))
 
 
 def fits_for(src, fold, seed, phase, tkey):
@@ -188,10 +195,19 @@ def fits_for(src, fold, seed, phase, tkey):
     else:
         dets, metas, attn = load_cache(src, fold, seed, phase)
         out = {}
-        for stem, d in dets.items():
+        bands = {}
+        for stem in dets:
             hw = input_hw(metas[stem])
-            band = gt_band(fold, phase, stem, hw) if tkey == "gt" else attn_to_band(attn[stem], tkey, hw)
-            out[stem] = {str(i): v for i, v in fit_image(d, band, metas[stem]["scale"], min(SEED_GRID)).items()}
+            bands[stem] = gt_band(fold, phase, stem, hw) if tkey == "gt" else attn_to_band(attn[stem], tkey, hw)
+        if FIT_DEVICE:
+            import fit_gpu
+            stems = list(dets)
+            res = fit_gpu.fit_images([(dets[st], bands[st], metas[st]["scale"], min(SEED_GRID)) for st in stems], FIT_DEVICE)
+            for stem, r in zip(stems, res):
+                out[stem] = {str(i): v for i, v in r.items()}
+        else:
+            for stem, d in dets.items():
+                out[stem] = {str(i): v for i, v in fit_image(d, bands[stem], metas[stem]["scale"], min(SEED_GRID)).items()}
         p.parent.mkdir(parents=True, exist_ok=True)
         json.dump(out, open(p, "w"))
     _FITS[key] = out
@@ -200,7 +216,7 @@ def fits_for(src, fold, seed, phase, tkey):
 
 def _prefit_one(job):
     fits_for(*job)
-    _FITS.clear()
+    _FITS.pop((job[0], job[1], job[2], job[3], str(job[4])), None)   # 只清自己这一项（GPU 模式下多个线程共用 _FITS）
     return job
 
 
@@ -215,7 +231,12 @@ def prefit(variants, jobs=24):
             for f, s, ph in itertools.product(FOLDS, SEEDS, ("val", "test")):
                 if not (FIT_CACHE / src / str(tkey) / f"f{f}_seed{s}_{ph}.json").exists():
                     todo.add((src, f, s, ph, tkey))
-    print(f"prefit: {len(todo)} 个 (来源, fold, seed, phase, band) 组合，{jobs} 个进程", flush=True)
+    if FIT_DEVICE:
+        # GPU：用线程（共用一个 CUDA 上下文；fork 出来的子进程不能再初始化 CUDA），也保留调用方改过的模块全局变量
+        from multiprocessing.pool import ThreadPool as Pool  # noqa: F811
+        jobs = max(1, min(jobs, FIT_GPU_WORKERS))
+    print(f"prefit: {len(todo)} 个 (来源, fold, seed, phase, band) 组合，{jobs} 个{'线程（GPU 拟合，' + FIT_DEVICE + '）' if FIT_DEVICE else '进程'}",
+          flush=True)
     with Pool(jobs) as pool:
         for i, _ in enumerate(pool.imap_unordered(_prefit_one, sorted(todo, key=str)), 1):
             if i % 100 == 0:

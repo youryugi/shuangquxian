@@ -150,6 +150,20 @@ EXPS = {
        for m in ("ev", "lw") for arm in ("plain", "band", "boxmask")},
 }
 EXPS.update(D1_EXPS)   # 数据集 1：dataset1/d1_exps.py
+# 实验 15（../exp15_band_attention/）：方法插件 methods/<名字>.py 自动注册。
+# c_ba_<名字>_<arm> = 数据集 2 框中心正样本；d1old_ba_<名字>_<arm> = 数据集 1 旧标注（都在 v2 工作副本里跑）。
+_BA = HERE.parent / "exp15_band_attention" / "methods"
+if _BA.is_dir():
+    for _f in sorted(_BA.glob("*.py")):
+        if _f.stem.startswith("_"):
+            continue
+        for _arm in ("band", "boxmask", "unsup", "none", "boxarc", "xfband", "insband", "xfbox", "insbox"):
+            EXPS[f"c_ba_{_f.stem}_{_arm}"] = ("_hbatbox", ["--method", _f.stem, "--arm", _arm], "../exp15_band_attention/train_ba.py")
+            EXPS[f"d1old_ba_{_f.stem}_{_arm}"] = ("_hbatbox", ["--method", _f.stem, "--arm", _arm, "--copy-sampling", "one", "--input-size", "224"],
+                                                 "../exp15_band_attention/train_ba.py")
+            # 实验 16：数据集 1 新标注（s224，与实验 12 的 d1_s224_* 同设置）
+            EXPS[f"d1_s224_ba_{_f.stem}_{_arm}"] = ("_hbatbox", ["--method", _f.stem, "--arm", _arm, "--copy-sampling", "one", "--input-size", "224"],
+                                                   "../exp15_band_attention/train_ba.py")
 DEFAULT_EXPS = ["hbatbox_aug_none", "hbatbox_aug_abs", "aug_none", "aug_abs"]
 
 
