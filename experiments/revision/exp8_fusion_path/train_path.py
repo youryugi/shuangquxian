@@ -24,6 +24,7 @@ import sys
 import time
 from pathlib import Path
 
+import cv2
 import numpy as np
 import torch
 import torch.nn as nn
@@ -142,7 +143,9 @@ def export_and_cache(model, ds, run_dir, cache, phase, pos):
         if A is not None:
             attn[stem] = A.astype(np.float16)
             metas[stem] = {"orig_size": meta["orig_size"], "scale": meta["scale"]}
-            ab, gt = A > 0.5, band[0].numpy() > 0.5
+            gt = band[0].numpy() > 0.5
+            # 实验 19：区域图分辨率与掩码不同时（112×112 对 56×56），先面积插值到掩码尺寸再算 IoU（尺寸相同时不变）
+            ab = (cv2.resize(A.astype(np.float32), gt.shape[::-1], interpolation=cv2.INTER_AREA) if A.shape != gt.shape else A) > 0.5
             inter += float((ab & gt).sum()); union += float((ab | gt).sum())
     with open(run_dir / f"preds_{phase}.json", "w", encoding="utf-8") as f:
         json.dump(preds, f)
