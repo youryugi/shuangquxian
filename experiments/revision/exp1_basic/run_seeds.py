@@ -148,6 +148,10 @@ EXPS = {
     **{f"{pre}{m}_{arm}": ("_hbatbox", ["--method", m, "--arm", arm, "--pos", pos, *extra], "../exp13_band_evidence/train_ev.py")
        for pre, pos, extra in (("c_", "center", []), ("t_", "boxtop", []), ("d1_s224_", "center", ["--copy-sampling", "one", "--input-size", "224"]))
        for m in ("ev", "lw") for arm in ("plain", "band", "boxmask")},
+    # 实验 14（../exp14_fit_layer/）：可微拟合层，训练时加拟合损失；在 v2 划分上（--datasets ../shared/datasets_v2），前缀同实验 12
+    **{f"{pre}fl_{arm}": ("_hbatbox", ["--arm", arm, "--pos", pos, *extra], "../exp14_fit_layer/train_fl.py")
+       for pre, pos, extra in (("c_", "center", []), ("t_", "boxtop", []), ("d1_s224_", "center", ["--copy-sampling", "one", "--input-size", "224"]))
+       for arm in ("band", "boxmask")},
 }
 EXPS.update(D1_EXPS)   # 数据集 1：dataset1/d1_exps.py
 # 实验 15（../exp15_band_attention/）：方法插件 methods/<名字>.py 自动注册。
@@ -176,6 +180,7 @@ def main():
     ap.add_argument("--jobs", type=int, default=4, help="并行进程数")
     ap.add_argument("--workers", type=int, default=2, help="每个进程的 DataLoader worker 数")
     ap.add_argument("--extra", nargs="*", default=[])
+    ap.add_argument("--datasets", default=str(DATASETS), help="数据目录；实验 14 在本机用 ../shared/datasets_v2（v2 划分）")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
     runs = Path(args.runs)
@@ -194,7 +199,7 @@ def main():
                 suffix, extra, *script = EXPS[exp]
                 script = script[0] if script else "train_basic.py"
                 ds = dataset_of(exp)
-                data = DATASETS / f"{ds}_f{fold}_s100{suffix}"
+                data = Path(args.datasets) / f"{ds}_f{fold}_s100{suffix}"
                 run_dir = runs / ds / exp / f"f{fold}_seed{seed}"
                 if (run_dir / "metrics.json").exists():
                     continue
