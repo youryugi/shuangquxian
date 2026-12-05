@@ -53,6 +53,11 @@ Annotation record (per object)
                      image kept). With it off, the vertex is clamped into the image and the span capped
                      at the left/right edges on save, so nothing outside the image is stored
     param_status     ok | rough | unparam
+    unparam_params   only on unparam records: {slope, span, thickness, tail} as set in the controls when
+                     saved -- an unreliable guess. Kept out of slope/span/thickness on purpose, so
+                     has_band() stays False and no downstream script draws it as a band; HBAT shows it
+                     as a dashed outline and loads it back into the controls on select. Records saved
+                     before 2026-12-05 have no guess (HBAT used to discard the controls' values).
 """
 import os
 import sys
@@ -177,6 +182,15 @@ def normalize_obj(obj):
 
 def has_band(obj):
     return all(obj.get(k) is not None for k in BAND_KEYS)
+
+
+def unparam_guess(obj):
+    """The stored parameter guess of an unparam record ({slope, span, thickness, tail}) or None."""
+    g = obj.get("unparam_params")
+    if not isinstance(g, dict) or any(g.get(k) is None for k in BAND_KEYS):
+        return None
+    return {"slope": float(g["slope"]), "span": float(g["span"]), "thickness": float(g["thickness"]),
+            "tail": max(0.0, float(g.get("tail") or 0.0))}
 
 
 def hyperbola_band_polygon(obj, n_points=None, thickness_scale=1.0, min_thickness=1.0,
@@ -1172,7 +1186,17 @@ class HyperbolaAnnotator:
         yellow = (255, 255, 0, a_line)
         polygon, centerline = hyperbola_band_polygon(obj)
         if polygon is None:
-            # unparametrizable target: hollow marker only, no band
+            # unparametrizable target: hollow marker, plus the stored guess as a dashed outline
+            guess = unparam_guess(obj)
+            if guess is not None:
+                gpoly, _ = hyperbola_band_polygon(dict(obj, **guess, param_status="rough"))
+                if gpoly is not None:
+                    gpoly = [(x + px, y + py) for x, y in gpoly]
+                    m = len(gpoly) // 2
+                    orange = (255, 160, 0, a_line)
+                    for edge_pts in (gpoly[:m], gpoly[m:]):
+                        for i in range(0, len(edge_pts) - 1, 6):       # dashed: 3 segments on, 3 off
+                            draw.line(edge_pts[i:i + 4], fill=orange, width=2 if selected else 1)
             draw.ellipse((xv - r - 3, yv - r - 3, xv + r + 3, yv + r + 3), outline=yellow, width=2)
             draw.text((xv + r + 5, yv - r - 5), "?", fill=yellow)
             return
@@ -1250,6 +1274,14 @@ class HyperbolaAnnotator:
         }
         obj.update(labels)
         obj["vertex_hidden"] = bool(self.var_vertex_hidden.get())
+        if unparam:
+            # unreliable guess, stored apart from the band keys (see the module docstring)
+            obj["unparam_params"] = {
+                "slope":     round(float(self.var_slope.get()), 2),
+                "span":      round(float(self.var_span.get()), 2),
+                "thickness": round(float(self.var_thickness.get()), 2),
+                "tail":      round(max(0.0, float(self.var_tail.get())), 2),
+            }
         return obj
 
     def _finalize(self, obj):
@@ -1403,11 +1435,20 @@ class HyperbolaAnnotator:
             self.var_name.set(obj.get("label", "hyperbola"))
             self.var_x.set(obj["x_vertex"])
             self.var_y.set(obj["y_vertex"])
+            guess = unparam_guess(obj)
             if has_band(obj):
                 self.var_slope.set(obj["slope"])
                 self.var_span.set(obj["span"])
                 self.var_thickness.set(obj["thickness"])
-            self.var_tail.set(obj["tail"])
+                self.var_tail.set(obj["tail"])
+            elif guess is not None:
+                self.var_slope.set(guess["slope"])
+                self.var_span.set(guess["span"])
+                self.var_thickness.set(guess["thickness"])
+                self.var_tail.set(guess["tail"])
+            else:
+                # no stored guess: the sliders keep the previous object's values (not this target's)
+                self.var_tail.set(obj["tail"])
             for k in LABEL_SCHEMA:
                 self.var_labels[k].set(obj.get(k, LABEL_DEFAULTS[k]))
             self.var_vertex_hidden.set(bool(obj.get("vertex_hidden", False)))
