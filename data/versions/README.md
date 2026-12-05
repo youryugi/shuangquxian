@@ -14,7 +14,7 @@
 | 版本 | 内容 | 位置 |
 |---|---|---|
 | ann1 | 补标前 | commit `6c8e49472` |
-| ann2 | 12-05 补漏标（数据集 1 +13 条带，数据集 2 +13 条带）；恢复 hyperbola27 补标时丢掉的那条带；044 预填近似参数 | commit `930c850` + 本次提交 |
+| ann2 | 12-05 补漏标（数据集 1 +13 条带，数据集 2 +13 条带）；恢复 hyperbola27 补标时丢掉的那条带；12-06 复查 unparam：能勉强辨认的 6 条改成 rough，真看不出的 5 条保持 unparam | commit `930c850`、`07b7fcb`、`c90e015` + 12-06 提交 |
 
 - 标注一改就升版本号。⏳
 - 导出的数据目录带版本后缀（如 `ds1_f0_s100_ann2`），旧目录不覆盖。⏳
@@ -28,11 +28,10 @@
 3. `param_status` 有三种：
    - `ok`：曲线和带都贴合。
    - `rough`：只能勉强贴合。
-   - `unparam`：无法参数化。只在真的画不出带时才用。记录里有顶点、所属官方框，以及一组**近似参数** `unparam_params`（slope / span / thickness / tail）。
-     - 近似参数单独存，**不写进 slope / span / thickness**。这样所有下游脚本仍把它当作“没有带”，不会画成 band。HBAT 里它显示为橙色虚线带，选中时载入滑块。
-     - 2026-12-05 之前存的 unparam 没有近似参数：旧版 HBAT 保存时会把滑块值丢掉，选中旧记录时滑块里显示的是上一个目标的值。11 条里只有数据集 2 的 044 从 timelog 找回了它自己的值，已预填（`unparam_params_source` 注明了来源）。
-     - 补参数：在 HBAT 里选中这条 → 调滑块（橙色虚线跟着变）→ 状态保持 unparam → 更新。清单和顶点提示见第七节。
-     - 训练时不用这组参数（第四节：unparam 在训练里整个忽略）。存下来，是为了以后能用参数做对照分析。
+   - `unparam`：图上确实看不出双曲线形状，画不出带。只要能勉强辨认，就用 `rough`。
+     - 记录里只有顶点和所属官方框，**不存任何带参数**，也不用参数补出带。HBAT 保存 unparam 时会丢掉滑块值。
+     - 选中 unparam 记录时，滑块显示的是上一个目标的值，不是这条的参数。
+     - 12-06 复查过全部 11 条：6 条改成 rough，剩下 5 条是真看不出（见第三节）。
 4. 顶点、slope、span 只描述最浅的第一条弧。下方的振铃列用 `tail` 向下延伸，`tail` 只扩大 mask 和框。
 5. **补新目标要新增一条带，不要拖动已有的带**。hyperbola27 的那条就是这样丢的。
 6. 数据集 1 的副本规则：
@@ -52,10 +51,12 @@
 
 | 角色 | 定义 | 数据集 1 pipe | 数据集 1 rebar | 数据集 2 |
 |---|---|---|---|---|
-| official | 有带，能和某个官方框匹配 | 285 | 301 | 217 |
+| official | 有带，能和某个官方框匹配 | 286 | 303 | 220 |
 | extra（补标） | 有带，没有官方框能匹配 | 21 | 0 | 13 |
-| unparam | 只有顶点和官方框，没存带参数 | 4 | 2 | 5 |
+| unparam | 只有顶点和官方框，看不出形状、没有带 | 3 | 0 | 2 |
 | official_noband | 官方框里没有任何标注记录 | 4 | 0 | 0 |
+
+剩下的 unparam：数据集 1 是 3243、hyperbola11、hyperbola2 各 1 条，数据集 2 是 201、309 各 1 条（12-06）。
 
 official_noband 的 4 个框都出在两组重复图上：line12026_0 → line2888_0-6 有 3 个，hyperbola50 → hyperbola65 有 1 个。它们是同一张截图，但两张的官方框数不同。
 
@@ -83,7 +84,7 @@ official_noband 的 4 个框都出在两组重复图上：line12026_0 → line28
 | 算上 | GT | GT（用官方框） | 忽略区 |
 | 全部 | GT | GT（用官方框） | GT |
 
-- “忽略”和“算上”的差别就是 unparam 和 official_noband 这 15 个目标（数据集 1 pipe 8、rebar 2，数据集 2 5）。
+- “忽略”和“算上”的差别就是 unparam 和 official_noband 这 9 个目标（数据集 1 pipe 7、rebar 0，数据集 2 2）。
 - “全部”是补充口径，补标也算 GT。
 - 论文主表用哪个口径还没定。三个口径都按 pipe / rebar / 全部分栏报。
 - **评测时的忽略区匹配规则**：
@@ -107,12 +108,6 @@ official_noband 的 4 个框都出在两组重复图上：line12026_0 → line28
 ## 七、待办
 
 - ❓ 训练忽略是否包括检测部分（见第四节）。
-- 给 11 条 unparam 补近似参数（数据集 1 6 条，数据集 2 5 条）：
-  ```
-  python -X utf8 tools/annotation/hbat.py --folder data/primary_roboflow/hbat/images --only data/versions/unparam_only_ds1.txt --hints data/versions/unparam_hints_ds1.json --out data/primary_roboflow/hbat
-  python -X utf8 tools/annotation/hbat.py --folder data/additional_utilities/original/original_Utilities --gt data/additional_utilities/original/gt_boxes_official_aug6 --only data/versions/unparam_only_ds2.txt --hints data/versions/unparam_hints_ds2.json --out data/additional_utilities/hbat
-  ```
-  数据集 1 补完运行 `python tools/annotation/d1_todo.py`。
 - ⏳ 实现：
   1. 角色表 `data/versions/ann2/roles_ds{1,2}.json`
   2. 带版本号的导出、`masks_ignore`、`boxes_train_ignore`
