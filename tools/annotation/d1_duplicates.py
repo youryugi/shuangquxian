@@ -229,6 +229,11 @@ def transfer_object(obj, M, dst_size):
             # 顶点被裁到图外（例如原来压在坐标轴区域下面）：保留几何，按 HBAT 的拓展画布语义标记
             new['extended_canvas'] = True
     new = hbat.cap_span_to_bottom(new, dst_size)
+    guess = hbat.unparam_guess(o)
+    if not hbat.has_band(o) and guess is not None:
+        # unparam 的参数猜测（unparam_params）按同样的变换搬过去，记录本身仍是 unparam
+        g = transfer_object(dict(o, **guess, param_status='rough', unparam_params=None), M, dst_size)
+        new['unparam_params'] = {k: g[k] for k in ('slope', 'span', 'thickness', 'tail')}
     return new
 
 
