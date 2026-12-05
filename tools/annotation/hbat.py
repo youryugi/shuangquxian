@@ -63,7 +63,7 @@ import argparse
 import datetime
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
-from PIL import Image, ImageTk, ImageDraw
+from PIL import Image, ImageTk, ImageDraw, ImageFont
 import ctypes
 
 try:
@@ -458,8 +458,11 @@ def assign_gt_box(obj, gt_boxes, img_size):
 
 class HyperbolaAnnotator:
     def __init__(self, root, annotator=None, gt_source=None, show_gt=True, folder=None, out_dir=None,
-                 extend=False, pad_side=0.2, pad_top=0.5, only=None):
+                 extend=False, pad_side=0.2, pad_top=0.5, only=None, hints=None):
         self.root = root
+        # review hints (tools/annotation/audit_labels.py): {image name: {"size": [w, h], "boxes": [
+        #   {"box": [x1, y1, x2, y2], "tag": "A1", "text": "...", "done": bool}]}}; display only, never saved
+        self.hints = hints or {}
         self.only = set(only) if only else None   # None = every image in the folder
         # extended canvas: grey margin left/right (pad_side) and on top (pad_top), none at the bottom
         self.extend = tk.BooleanVar(value=bool(extend))
@@ -968,7 +971,8 @@ class HyperbolaAnnotator:
         who = f"[{self.annotator}] " if self.annotator else ""
         self.info_label.config(
             text=f"{who}Group {gpos + 1}/{len(starts)}   {self.current_image_name}"
-                 f"   ({len(members)} in group)   {w}x{h}   GT boxes: {len(self.gt_boxes)}")
+                 f"   ({len(members)} in group)   {w}x{h}   GT boxes: {len(self.gt_boxes)}"
+                 + "".join(f"\n  检查 {e['tag']}：{e['text']}" for e in self._hint_boxes()))
 
     def update_slider_ranges(self, w, h):
         """Vertex sliders cover exactly the visible canvas: the image, plus the margins when the
@@ -1060,6 +1064,8 @@ class HyperbolaAnnotator:
         img = self._padded_canvas()
         if self.show_gt.get() and self.gt_boxes:
             self.draw_gt_boxes(ImageDraw.Draw(img, "RGBA"))
+        if self.hints:
+            self.draw_hint_boxes(ImageDraw.Draw(img, "RGBA"))
         disp_img, scale = self.fit_image_to_display(img)
         self.scale_x = self.scale_y = scale
         self.left_tk = ImageTk.PhotoImage(disp_img)
@@ -1087,6 +1093,9 @@ class HyperbolaAnnotator:
             else:
                 self.draw_rect_from_hyperbola(draw, obj, selected=selected)
 
+        if self.hints:
+            self.draw_hint_boxes(draw)
+
         # Draw live preview from controls (only in hyperbola mode)
         live = self.get_current_object_from_controls()
         if mode == "hyperbola":
@@ -1110,6 +1119,37 @@ class HyperbolaAnnotator:
         self.refresh_left_view()
 
     # ------------------------------------------------------ drawing ---------
+    def _hint_boxes(self):
+        h = self.hints.get(self.current_image_name)
+        if not h or self.original_image is None:
+            return []
+        w, hh = self.original_image.size
+        sw, sh = (w / h["size"][0], hh / h["size"][1]) if h.get("size") else (1.0, 1.0)
+        return [dict(e, box=[e["box"][0] * sw, e["box"][1] * sh, e["box"][2] * sw, e["box"][3] * sh])
+                for e in h["boxes"]]
+
+    def draw_hint_boxes(self, draw):
+        """Thick dashed red boxes (grey when already handled) with their tag, on both canvases."""
+        px, py = self._pad_px()
+        w = self.original_image.size[0]
+        lw = max(2, round(w / 160))
+        try:
+            font = ImageFont.load_default(size=max(12, round(w / 28)))
+        except TypeError:
+            font = None
+        for e in self._hint_boxes():
+            col = (160, 160, 160, 255) if e.get("done") else (255, 30, 30, 255)
+            x1, y1, x2, y2 = e["box"][0] + px, e["box"][1] + py, e["box"][2] + px, e["box"][3] + py
+            dash = max(4, lw * 3)
+            for x in range(int(x1), int(x2), dash * 2):
+                draw.line([x, y1, min(x + dash, x2), y1], fill=col, width=lw)
+                draw.line([x, y2, min(x + dash, x2), y2], fill=col, width=lw)
+            for y in range(int(y1), int(y2), dash * 2):
+                draw.line([x1, y, x1, min(y + dash, y2)], fill=col, width=lw)
+                draw.line([x2, y, x2, min(y + dash, y2)], fill=col, width=lw)
+            ty = y1 - (font.size if font else 10) - 2 if y1 - py > 14 else y1 + 2
+            draw.text((x1 + 2, ty), e["tag"], fill=col, font=font, stroke_width=2, stroke_fill=(0, 0, 0, 255))
+
     def draw_gt_boxes(self, draw):
         px, py = self._pad_px()
         for g in self.gt_boxes:
@@ -1497,7 +1537,13 @@ def main(argv=None):
                     help="extended canvas: top margin, fraction of height (default 0.5)")
     ap.add_argument("--only", help="text file of image file names to show (one per line, '#' comments); "
                                    "other images in the folder are hidden")
+    ap.add_argument("--hints", help="review hints JSON from tools/annotation/audit_labels.py: positions to check "
+                                    "are drawn as dashed red boxes and listed under the image name (display only)")
     args = ap.parse_args(argv)
+    hints = None
+    if args.hints:
+        with open(args.hints, "r", encoding="utf-8") as f:
+            hints = json.load(f)
 
     only = None
     if args.only:
@@ -1509,7 +1555,7 @@ def main(argv=None):
     app = HyperbolaAnnotator(root, annotator=args.annotator, gt_source=args.gt,
                              show_gt=not args.hide_gt, folder=args.folder, out_dir=args.out,
                              extend=args.extend, pad_side=args.pad_side, pad_top=args.pad_top,
-                             only=only)
+                             only=only, hints=hints)
     root.tk.call("tk", "scaling", root.winfo_fpixels("1i") / 72.0)
     root.mainloop()
     return app
