@@ -72,7 +72,9 @@ official_noband 的 4 个框都出在两组重复图上：line12026_0 → line28
 
 - **训练时的“忽略”**：这个目标的区域不算 loss，既不当目标，也不当背景。
   - 两个 arm 一起忽略：band arm 没有它，box-mask arm 也没有它，谁都不多拿数据。
-  - 检测部分同样忽略：heatmap 和回归在这块区域都不算 loss。（❓ 这是按“整个目标在训练里忽略”理解的；如果你说的只是 box-mask 那个 arm 的框，检测部分就保持把它当目标。）
+  - 检测部分同样忽略（12-06 定）：这些目标肉眼都看不出来，当目标等于让检测器学噪声；官方又框了它，当背景也不对。
+    - 实现：heatmap 的负样本 loss 在忽略框内权重为 0；回归只在目标中心算，本来就不涉及。
+    - 公平性不靠这一条：检测目标对所有 arm 都是同一套。公平靠的是 band mask 和 box mask 在同一位置一起忽略。
   - 现在的代码是：检测用官方框当目标，box-mask arm 有这个框，band arm 那里是背景（official_noband 则连检测目标都没有）。
 - 忽略区单独存在导出目录的 `masks_ignore/` 里，另外 `gt_boxes.json` 里有 `boxes_train_ignore`。只有重跑用的训练脚本（`train_basic.py`、`train_nl.py`）读它们，其他旧脚本不变。
 
@@ -107,7 +109,6 @@ official_noband 的 4 个框都出在两组重复图上：line12026_0 → line28
 
 ## 七、待办
 
-- ❓ 训练忽略是否包括检测部分（见第四节）。
 - ⏳ 实现：
   1. 角色表 `data/versions/ann2/roles_ds{1,2}.json`
   2. 带版本号的导出、`masks_ignore`、`boxes_train_ignore`
