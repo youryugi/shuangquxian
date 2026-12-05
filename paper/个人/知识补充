@@ -1,0 +1,16 @@
+attention 分支里预测 band 图的那个头，后面接的 fusion 和检测头完全一样
+	conv head（论文原来的，默认）	unet head（Round 16 加的）
+输入	只接 f3 一层特征	从 bottleneck 出发，逐级上采样，并接上 f3、f2、f1 三层 skip
+结构	3×3 卷积 + BN + ReLU + 1×1 卷积，两层	3 个上采样 + ConvBlock 的 U 形解码器
+感受野	约 40 px（一条双曲线宽约 65 px，看不全）	约 68 px（从 bottleneck 来，能看到整条）
+输出分辨率	56×56（band 只有约 2 格厚）	224×224，即输入分辨率
+监督目标	把 mask 缩到 56×56 再二值化，细的两翼会直接消失	原始 224×224 mask，不缩小
+接入 fusion	池化 2 倍到 28×28 后 concat	池化 8 倍到 28×28 后 concat
+设计 unet head 是为了针对 conv head 的三个限制：看得不够宽、分辨率太低、监督目标丢了翼尖。
+
+结果（Round 16，旧划分）
+测试集 band IoU：0.381 → 0.421。但训练集从 0.54 涨到 0.76，所以测试集只多涨的这一点说明问题在泛化，不在结构。
+检测：
+fusion only：两者没有差别。
+fit：Round 16（带翻转 bug）时 unet 比 conv 高 +0.019（7/3）。修好翻转后，Round 18 两者都是 0.585，打平。所以主方法一直用原来的 conv head。
+Round 22 的发现：unet 的平均 IoU 更高，重叠目标对里 band 整条没画的反而更多（每 70 对里 28.2 对 21.3）。
